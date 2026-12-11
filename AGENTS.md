@@ -6,16 +6,19 @@ This is not a general-purpose "portable git" project. Scope everything to what G
 
 ## What GitCloud actually needs from git
 
-GitCloud never performs a remote operation — no clone, fetch, push, pull, or remotes of any kind. It only runs local plumbing against a repo it fully owns:
+GitCloud never performs a remote operation — no clone, fetch, push, pull, or remotes of any kind. It only runs local commands against a repo it fully owns. The source of truth is GitCloud's `lib/Service/VcsService.php`; as of December 2026 it uses:
 
 - `init`
-- `add`
-- `commit` (always with `-m`, never opens `$EDITOR`)
-- `checkout <hash> -- <path>`
-- `status --porcelain -z`
-- `config --get` / `config --set` (used to set `user.name`/`user.email` before the first commit — never relies on system user lookup)
-- `rev-parse HEAD`
-- `log`
+- `config --get` / `config <key> <value>` (used to set `user.name`/`user.email` before the first commit — never relies on system user lookup)
+- `add`, `commit -m` (never opens `$EDITOR`), `diff --cached --quiet` / `--name-only -z`
+- `status --porcelain [-z]`, `ls-files -z`
+- `checkout <hash> -- <path>` (rollback)
+- `rev-parse HEAD` / `--verify --quiet <rev>`, `rev-list`, `log`
+- `diff` against `HEAD`, a commit, blobs or the empty tree (`--numstat`, `-R`, `--no-ext-diff --no-textconv`)
+- `tag -a -f -m`, `tag -d`, `check-ref-format`, `cat-file commit|tag` (named snapshots)
+- `hash-object -w`, `update-ref`, `symbolic-ref`, `repack -a -d`, `read-tree -u --reset`, `ls-tree` ("download with history", which replays a folder's history into a new repository)
+
+GitCloud passes `:(literal)` pathspecs, keeps the repository beside the working tree (`--git-dir`/`--work-tree` on every call), and invokes the binary by absolute path with `--exec-path=<the binary's own directory>`. That last part is required: some built-ins start a second git process (`repack` runs `pack-objects`, `commit` runs auto-maintenance), and the compiled-in exec path doesn't exist at runtime.
 
 No hooks, no templates, no submodules, no LFS, no credential helpers, no network transport (http/https/ssh) of any kind. Treat any of those as explicitly out of scope unless GitCloud's own requirements change — check with the user/GitCloud's own repo before adding scope, don't assume future need.
 
@@ -34,11 +37,11 @@ No hooks, no templates, no submodules, no LFS, no credential helpers, no network
 
 ## Required verification before any release is trusted
 
-Every release must be exercised by an automated smoke test — not just "it compiled" — that runs the exact GitCloud command list above, in order, inside a minimal container that has **no system git installed** (to prove there's no hidden dynamic dependency or PATH fallback masking a real gap). At minimum: `init` a repo, `add` a file, `config --set` a fake identity, `commit -m`, `rev-parse HEAD`, modify the file, `status --porcelain -z`, `checkout <hash> -- <path>` to confirm rollback content matches, `log`. A build that compiles but hasn't passed this smoke test is not release-ready.
+Every release must be exercised by an automated smoke test — not just "it compiled" — that runs the GitCloud command list above, invoked the way GitCloud invokes it, inside a minimal container that has **no system git installed** (to prove there's no hidden dynamic dependency or PATH fallback masking a real gap). At minimum: `init` a repo, `config` a fake identity, `add` and `commit -m`, `rev-parse HEAD`, modify the file, `status --porcelain -z`, `checkout <hash> -- <path>` to confirm rollback content matches, `log`, an annotated tag, and the "download with history" sequence through `repack` (the one step that proves a second git process can be started). A build that compiles but hasn't passed this smoke test is not release-ready. When GitCloud starts using a new git command, add it to `scripts/smoketest.sh` and the list above.
 
 ## Distribution
 
-- Publish binaries **only as checksummed (sha256) GitHub Release assets** — one archive per architecture, named with both the git version and target arch (e.g. `git-static-linux-amd64-2.47.0.tar.gz`).
+- Publish binaries **only as checksummed (sha256) GitHub Release assets** — one archive per architecture, named with both the git version and target arch (e.g. `git-2.56.1-linux-amd64.tar.gz`).
 - **Never commit built binaries into this repo's git history.** Binary blobs never diff away and bloat `.git` permanently — releases are the only distribution channel.
 - GitCloud's own release pipeline is expected to download a specific pinned version + verify its checksum before bundling — this project doesn't need to push anything into GitCloud; GitCloud pulls from here.
 
