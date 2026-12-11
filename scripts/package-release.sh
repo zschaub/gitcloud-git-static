@@ -17,8 +17,20 @@ SRC_DIR="${3:?usage: package-release.sh <git-version> <arch> <src-dir> <git-bina
 GIT_BIN="${4:?usage: package-release.sh <git-version> <arch> <src-dir> <git-binary> <output-dir>}"
 OUT_DIR="${5:?usage: package-release.sh <git-version> <arch> <src-dir> <git-binary> <output-dir>}"
 
-BASE_IMAGE_DIGEST="${BASE_IMAGE_DIGEST:-unknown}"
-BUILD_FLAGS="${BUILD_FLAGS:-CFLAGS=-static LDFLAGS=\"-static -s\" NO_OPENSSL=1 NO_CURL=1 NO_EXPAT=1 NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1 NO_GETTEXT=1 NO_ICONV=1 NO_REGEX=NeedsStartEnd NO_RUST=1}"
+# Build flags and base image are read from the same files the Dockerfile
+# builds from, so BUILD.md always describes the build that actually ran.
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD_CONFIG="${REPO_DIR}/config.mak"
+BASE_IMAGE="$(sed -n 's/^ARG ALPINE_IMAGE=//p' "${REPO_DIR}/Dockerfile")"
+
+[ -f "${BUILD_CONFIG}" ] || {
+    echo "FATAL: ${BUILD_CONFIG} not found" >&2
+    exit 1
+}
+[ -n "${BASE_IMAGE}" ] || {
+    echo "FATAL: could not read ARG ALPINE_IMAGE from ${REPO_DIR}/Dockerfile" >&2
+    exit 1
+}
 
 [ -f "${SRC_DIR}/COPYING" ] || {
     echo "FATAL: ${SRC_DIR}/COPYING not found" >&2
@@ -47,18 +59,26 @@ cat > "${STAGE}/BUILD.md" <<EOF
 
 - Upstream version: ${GIT_VERSION}
 - Target: linux/${ARCH}, statically linked against musl libc
-- Base image: ${BASE_IMAGE_DIGEST}
-- Build flags: ${BUILD_FLAGS}
+- Base image: ${BASE_IMAGE}
+- Build flags: the \`config.mak\` reproduced below, read by upstream git's
+  own Makefile (\`make install\`); no source patches
 - Source: verified against the upstream release signature before building
   (see keys/junio-hamano.asc in the gitcloud-git-static repository)
 - License: git itself is GPL-2.0-only, unmodified upstream; see COPYING in
   this archive. The build tooling that produced this archive
   (gitcloud-git-static) is licensed separately, under AGPL-3.0-or-later.
-- Scope: this binary was smoke-tested against only the command set GitCloud
-  needs (init, add, commit -m, checkout <hash> -- <path>,
-  status --porcelain -z, config --get/--set, rev-parse HEAD, log). No
-  network transports, hooks, submodules, or LFS were exercised or are
-  guaranteed to work.
+- Scope: this binary was smoke-tested against only the commands GitCloud
+  runs (commits, rollbacks, diffs, annotated tags, and "download with
+  history" through repack), invoked with --exec-path set to the binary's own
+  directory, which commands that start a second git process (repack,
+  commit's auto-maintenance) require. No network transports, hooks,
+  submodules, or LFS were exercised or are guaranteed to work.
+
+## config.mak
+
+\`\`\`make
+$(cat "${BUILD_CONFIG}")
+\`\`\`
 EOF
 
 TARBALL="git-${GIT_VERSION}-linux-${ARCH}.tar.gz"

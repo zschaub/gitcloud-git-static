@@ -3,6 +3,7 @@
 # directly so its steps are independently inspectable and cacheable.
 
 GIT_VERSION ?= $(shell cat VERSION)
+ALPINE_IMAGE := $(shell sed -n 's/^ARG ALPINE_IMAGE=//p' Dockerfile)
 PLATFORMS   ?= linux/amd64,linux/arm64
 DIST_DIR    ?= dist
 
@@ -27,13 +28,12 @@ build-arm64:
 ## Re-run the standalone smoketest image against an already-built binary,
 ## without touching DIST_DIR. Usage: make smoketest ARCH=amd64
 smoketest:
-	@ctx=$$(mktemp -d); \
+	@set -e; ctx=$$(mktemp -d); trap 'rm -rf "$$ctx"' EXIT; \
 	mkdir -p "$$ctx/dist" "$$ctx/scripts"; \
 	cp $(DIST_DIR)/linux_$(ARCH)/git "$$ctx/dist/git"; \
 	cp scripts/smoketest.sh "$$ctx/scripts/smoketest.sh"; \
-	docker build -f smoketest/Dockerfile -t gitcloud-git-static-smoketest "$$ctx"; \
-	rm -rf "$$ctx"
-	docker run --rm gitcloud-git-static-smoketest
+	docker build --platform linux/$(ARCH) -f smoketest/Dockerfile --build-arg ALPINE_IMAGE=$(ALPINE_IMAGE) -t gitcloud-git-static-smoketest "$$ctx"
+	docker run --rm --platform linux/$(ARCH) gitcloud-git-static-smoketest
 
 ## Package a built binary (see build-amd64/build-arm64) into a release tarball.
 ## Usage: make package ARCH=amd64 SRC_DIR=/path/to/verified/git/source
